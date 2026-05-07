@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>專業影像標註 Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #f8fafc;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            touch-action: none;
+            overflow: hidden;
+        }
+        #canvas-container {
+            position: relative;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.15);
+            background-color: #fff;
+            border-radius: 0.75rem;
+            overflow: hidden;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            border-radius: 0.75rem;
+        }
+        .tool-btn {
+            @apply p-2 rounded-xl transition-all flex flex-col items-center justify-center gap-1 text-[10px] font-bold w-16 h-16 shrink-0 border;
+        }
+        .tool-btn.active {
+            @apply bg-indigo-600 text-white shadow-lg border-indigo-600 scale-105;
+        }
+        .tool-btn:not(.active) {
+            @apply bg-white text-slate-600 hover:bg-slate-50 border-slate-200;
+        }
+        #text-input-overlay {
+            position: absolute;
+            display: none;
+            background: white;
+            border: 2px solid #6366f1;
+            border-radius: 6px;
+            outline: none;
+            padding: 4px 8px;
+            font-size: 14px;
+            z-index: 1000;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .custom-scroll::-webkit-scrollbar { height: 4px; width: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        
+        #confirm-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- 確認清空彈窗 -->
+    <div id="confirm-modal">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-xs w-full mx-4">
+            <h3 class="text-lg font-bold text-slate-800 mb-2">確定要清空嗎？</h3>
+            <p class="text-slate-500 text-sm mb-6">這將會移除目前畫布上所有的標註內容，此操作無法復原。</p>
+            <div class="flex gap-3">
+                <button id="cancelClear" class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold transition-colors">取消</button>
+                <button id="confirmClear" class="flex-1 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-bold transition-colors">全部清空</button>
+            </div>
+        </div>
+    </div>
+
+    <header class="bg-white border-b border-slate-200 px-6 py-2.5 flex justify-between items-center z-40 shadow-sm shrink-0">
+        <div class="flex items-center gap-3">
+            <div class="bg-indigo-600 p-2 rounded-lg text-white">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </div>
+            <h1 class="text-base font-black text-slate-800 tracking-tight">影像標註 Pro</h1>
+        </div>
+        
+        <div class="flex items-center gap-3">
+            <label class="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-full cursor-pointer text-xs font-bold transition-all">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                載入圖檔
+                <input type="file" id="imageLoader" class="hidden" accept="image/*">
+            </label>
+            <button id="exportBtn" class="flex items-center gap-2 bg-slate-800 hover:bg-black text-white px-5 py-2 rounded-full text-xs font-bold shadow-md transition-all active:scale-95">
+                匯出 PNG
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-1 p-4 flex flex-col lg:flex-row gap-4 overflow-hidden">
+        <!-- 側邊工具欄 -->
+        <aside class="flex lg:flex-col gap-2 overflow-x-auto lg:w-20 shrink-0 custom-scroll pb-2 lg:pb-0">
+            <button class="tool-btn active" data-tool="select" title="選取移動">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 3 3.057 14.947 3.457-4.55 4.486 4.603 1.5-1.5-4.433-4.65 4.933-1.25z"/></svg>
+                選取
+            </button>
+            <button class="tool-btn" data-tool="eraser" title="橡皮擦">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21z"/><path d="m22 21H7"/><path d="m5 11 9 9"/></svg>
+                橡皮擦
+            </button>
+            <div class="h-px bg-slate-200 my-1 hidden lg:block"></div>
+            
+            <button class="tool-btn" data-tool="arrow-normal" title="箭頭">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 12h14m-4-4 4 4-4 4"/></svg>
+                箭頭
+            </button>
+            <button class="tool-btn" data-tool="pen" title="徒手繪製">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+                徒手
+            </button>
+            <button class="tool-btn" data-tool="rect" title="矩形區域">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="14" x="3" y="5" rx="2"/></svg>
+                矩形
+            </button>
+            <button class="tool-btn" data-tool="circle" title="圓形標記">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>
+                圓形
+            </button>
+            <button class="tool-btn" data-tool="cloud" title="方雲 (矩形雲狀)">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19c2.5 0 4.5-2 4.5-4.5 0-2-1.3-3.7-3.2-4.3C18.3 6.1 14.9 3 11 3 7.9 3 5.2 5 4.3 7.9 2.4 8.5 1 10.3 1 12.5 1 15 3 17 5.5 17H17.5z"/></svg>
+                方雲
+            </button>
+            <button class="tool-btn" data-tool="cloud-circle" title="圓雲 (圓形雲狀)">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M15 6a3 3 0 0 0-6 0 3 3 0 0 0-6 0 3 3 0 0 0 0 6 3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 0-6z" fill="none" stroke="currentColor"/>
+                    <circle cx="12" cy="12" r="5" stroke="currentColor" stroke-dasharray="2 2" opacity="0.4"/>
+                </svg>
+                圓雲
+            </button>
+            <button class="tool-btn" data-tool="dimension" title="尺寸標註">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 12h10M7 8v8M17 8v8"/></svg>
+                尺寸
+            </button>
+            <button class="tool-btn" data-tool="mosaic" title="顆粒遮蓋">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h18v18H3z"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>
+                遮蓋
+            </button>
+            <button class="tool-btn" data-tool="pin" title="序號標記">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                標記
+            </button>
+            <button class="tool-btn" data-tool="text" title="文字註解">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
+                文字
+            </button>
+            
+            <div class="h-px bg-slate-200 my-1 hidden lg:block"></div>
+            
+            <button id="deleteBtn" class="tool-btn text-rose-500 border-rose-100 opacity-50 cursor-not-allowed" disabled>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18m-2 0v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                刪除
+            </button>
+            
+            <button id="clearAllBtn" class="tool-btn text-rose-600 bg-rose-50 border-rose-200 hover:bg-rose-100 mt-auto" title="清空所有標註">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                清空
+            </button>
+        </aside>
+
+        <!-- 主畫布區域 -->
+        <section class="flex-1 flex flex-col gap-3 overflow-hidden">
+            <div class="bg-white p-2 rounded-2xl border border-slate-200 flex items-center gap-5 shadow-sm shrink-0 overflow-x-auto custom-scroll">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-[10px] font-black text-slate-400 uppercase tracking-widest">顏色</span>
+                    <div class="flex gap-1.5">
+                        <button class="w-6 h-6 rounded-full bg-rose-500 color-pick ring-2 ring-offset-2 ring-rose-500" data-color="#f43f5e"></button>
+                        <button class="w-6 h-6 rounded-full bg-blue-500 color-pick ring-offset-2" data-color="#3b82f6"></button>
+                        <button class="w-6 h-6 rounded-full bg-emerald-500 color-pick ring-offset-2" data-color="#10b981"></button>
+                        <button class="w-6 h-6 rounded-full bg-amber-500 color-pick ring-offset-2" data-color="#f59e0b"></button>
+                        <button class="w-6 h-6 rounded-full bg-slate-900 color-pick ring-offset-2" data-color="#0f172a"></button>
+                    </div>
+                </div>
+                <div class="w-px h-6 bg-slate-200"></div>
+                <div class="flex items-center gap-3">
+                    <span class="text-[10px] font-black text-slate-400 uppercase tracking-widest">線條粗細</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-[10px] text-slate-400 font-mono">1</span>
+                        <input type="range" id="sizeRange" min="1" max="20" value="2" class="w-28 accent-indigo-600 cursor-pointer">
+                        <span class="text-[10px] text-slate-400 font-mono">20</span>
+                    </div>
+                </div>
+                <div class="w-px h-6 bg-slate-200"></div>
+                <div class="flex items-center gap-1">
+                    <button id="bringForward" class="p-2 hover:bg-slate-100 rounded-lg text-slate-500 transition-colors" title="移至頂層"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 13V2l4 4m-8 0 4-4"/><rect width="16" height="6" x="4" y="16" rx="1"/></svg></button>
+                    <button id="sendBackward" class="p-2 hover:bg-slate-100 rounded-lg text-slate-500 transition-colors" title="移至底層"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 11v11l4-4m-8 0 4-4"/><rect width="16" height="6" x="4" y="2" rx="1"/></svg></button>
+                </div>
+                <div id="statusHint" class="ml-auto text-[10px] font-black text-indigo-500 bg-indigo-50/50 border border-indigo-100 px-3 py-1.5 rounded-lg whitespace-nowrap">選取模式</div>
+            </div>
+
+            <div class="flex-1 relative flex items-center justify-center bg-slate-200/50 rounded-2xl overflow-hidden p-6">
+                <div id="canvas-container" class="hidden shadow-2xl transition-all duration-500">
+                    <canvas id="imageCanvas"></canvas>
+                    <canvas id="drawingCanvas"></canvas>
+                    <input type="text" id="text-input-overlay" spellcheck="false">
+                </div>
+                <div id="welcome-msg" class="flex flex-col items-center gap-5 text-slate-300">
+                    <div class="w-20 h-20 rounded-full bg-white flex items-center justify-center shadow-sm">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" class="text-slate-400"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                    </div>
+                    <span class="font-bold text-center text-slate-500">將圖片拖放到畫布開始標註<br><span class="text-xs font-normal text-slate-400 mt-2 block">方雲與圓雲工具可輕鬆圍繞目標區域</span></span>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const imageCanvas = document.getElementById('imageCanvas');
+        const drawingCanvas = document.getElementById('drawingCanvas');
+        const imgCtx = imageCanvas.getContext('2d');
+        const drawCtx = drawingCanvas.getContext('2d');
+        const container = document.getElementById('canvas-container');
+        const textOverlay = document.getElementById('text-input-overlay');
+        const deleteBtn = document.getElementById('deleteBtn');
+        const clearAllBtn = document.getElementById('clearAllBtn');
+        const confirmModal = document.getElementById('confirm-modal');
+        const sizeInput = document.getElementById('sizeRange');
+        
+        let currentTool = 'select';
+        let currentColor = '#f43f5e';
+        let currentWidth = 2;
+        
+        let objects = []; 
+        let selectedObj = null;
+        let isDragging = false;
+        let dragMode = 'move';
+        let dragOffset = { x: 0, y: 0 };
+        let currentDrawingObj = null;
+        let originalImage = null;
+        let pinCounter = 0;
+
+        // 工具選擇
+        document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentTool = btn.dataset.tool;
+                selectedObj = null;
+                
+                if (currentTool === 'select') drawingCanvas.style.cursor = 'default';
+                else if (currentTool === 'eraser') drawingCanvas.style.cursor = 'cell';
+                else drawingCanvas.style.cursor = 'crosshair';
+                
+                const statusHint = document.getElementById('statusHint');
+                if (currentTool === 'cloud') statusHint.textContent = '方雲模式：繪製矩形雲狀標註';
+                else if (currentTool === 'cloud-circle') statusHint.textContent = '圓雲模式：繪製圓形雲狀標註';
+                else if (currentTool === 'select') statusHint.textContent = '選取與移動模式';
+                else statusHint.textContent = `模式：${btn.innerText.trim()}`;
+
+                updateUI();
+                render();
+            });
+        });
+
+        document.querySelectorAll('.color-pick').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.color-pick').forEach(b => b.classList.remove('ring-2'));
+                btn.classList.add('ring-2');
+                currentColor = btn.dataset.color;
+                if (selectedObj) { selectedObj.color = currentColor; render(); }
+            });
+        });
+
+        sizeInput.oninput = (e) => {
+            currentWidth = parseInt(e.target.value);
+            if (selectedObj) { selectedObj.width = currentWidth; render(); }
+        };
+
+        document.getElementById('imageLoader').onchange = (e) => loadFile(e.target.files[0]);
+
+        function loadFile(file) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    originalImage = img;
+                    document.getElementById('welcome-msg').classList.add('hidden');
+                    container.classList.remove('hidden');
+                    const pW = container.parentElement.clientWidth - 48;
+                    const pH = container.parentElement.clientHeight - 48;
+                    const ratio = Math.min(pW/img.width, pH/img.height);
+                    imageCanvas.width = drawingCanvas.width = img.width * ratio;
+                    imageCanvas.height = drawingCanvas.height = img.height * ratio;
+                    container.style.width = imageCanvas.width + 'px';
+                    container.style.height = imageCanvas.height + 'px';
+                    imgCtx.drawImage(img, 0, 0, imageCanvas.width, imageCanvas.height);
+                    objects = []; pinCounter = 0; selectedObj = null;
+                    render();
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function getPos(e) {
+            const rect = drawingCanvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        }
+
+        drawingCanvas.onmousedown = (e) => {
+            const pos = getPos(e);
+            
+            if (currentTool === 'select' || currentTool === 'eraser') {
+                const hit = [...objects].reverse().find(obj => isPointInObj(pos.x, pos.y, obj));
+                if (hit) {
+                    if (currentTool === 'eraser') {
+                        objects = objects.filter(o => o !== hit);
+                        selectedObj = null;
+                    } else {
+                        selectedObj = hit;
+                        sizeInput.value = selectedObj.width;
+                        isDragging = true;
+                        dragMode = 'move';
+                        dragOffset = { x: pos.x - hit.x1, y: pos.y - hit.y1 };
+                        if (e.detail === 2 && (hit.type === 'text' || hit.type === 'dimension')) startEdit(hit, pos);
+                    }
+                } else {
+                    selectedObj = null;
+                }
+            } else {
+                isDragging = true;
+                dragMode = 'draw';
+                if (currentTool === 'pen') {
+                    currentDrawingObj = { type: 'pen', points: [{x: pos.x, y: pos.y}], color: currentColor, width: currentWidth };
+                } else if (currentTool === 'pin') {
+                    pinCounter++;
+                    const newObj = { type: 'pin', x1: pos.x, y1: pos.y, color: currentColor, id: pinCounter, width: currentWidth };
+                    objects.push(newObj); selectedObj = newObj; isDragging = false;
+                } else if (currentTool === 'text') {
+                    const newObj = { type: 'text', x1: pos.x, y1: pos.y, text: '輸入文字', color: currentColor, width: currentWidth };
+                    objects.push(newObj); selectedObj = newObj; isDragging = false;
+                    startEdit(newObj, pos);
+                } else if (currentTool.startsWith('arrow-')) {
+                    const type = currentTool.split('-')[1];
+                    currentDrawingObj = { type: 'arrow', arrowType: type, x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y, color: currentColor, width: currentWidth };
+                } else {
+                    currentDrawingObj = { type: currentTool, x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y, color: currentColor, width: currentWidth };
+                }
+            }
+            updateUI();
+            render();
+        };
+
+        window.onmousemove = (e) => {
+            if (!isDragging) return;
+            const pos = getPos(e);
+            if (dragMode === 'move' && selectedObj) {
+                const dx = pos.x - dragOffset.x - selectedObj.x1;
+                const dy = pos.y - dragOffset.y - selectedObj.y1;
+                selectedObj.x1 += dx; selectedObj.y1 += dy;
+                if (selectedObj.x2 !== undefined) { selectedObj.x2 += dx; selectedObj.y2 += dy; }
+                if (selectedObj.points) { selectedObj.points.forEach(p => { p.x += dx; p.y += dy; }); }
+            } else if (currentDrawingObj) {
+                if (currentDrawingObj.type === 'pen') {
+                    currentDrawingObj.points.push({x: pos.x, y: pos.y});
+                } else {
+                    currentDrawingObj.x2 = pos.x; currentDrawingObj.y2 = pos.y;
+                }
+            }
+            render();
+        };
+
+        window.onmouseup = () => {
+            if (currentDrawingObj) { objects.push(currentDrawingObj); selectedObj = currentDrawingObj; currentDrawingObj = null; }
+            isDragging = false; render();
+        };
+
+        function render() {
+            drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+            objects.forEach(obj => drawObject(drawCtx, obj, obj === selectedObj));
+            if (currentDrawingObj) drawObject(drawCtx, currentDrawingObj, false);
+        }
+
+        // 方雲繪圖
+        function drawCloud(ctx, x1, y1, x2, y2, strokeSize) {
+            const minX = Math.min(x1, x2), minY = Math.min(y1, y2);
+            const maxX = Math.max(x1, x2), maxY = Math.max(y1, y2);
+            const w = maxX - minX, h = maxY - minY;
+            if (w < 10 || h < 10) return;
+            const arcR = 8 + strokeSize * 1.5;
+            const step = arcR * 1.2;
+            ctx.beginPath();
+            let pts = [];
+            for (let x = minX; x < maxX; x += step) pts.push({x, y: minY, dir: 'top'});
+            for (let y = minY; y < maxY; y += step) pts.push({x: maxX, y, dir: 'right'});
+            for (let x = maxX; x > minX; x -= step) pts.push({x, y: maxY, dir: 'bottom'});
+            for (let y = maxY; y > minY; y -= step) pts.push({x: minX, y, dir: 'left'});
+            pts.push({...pts[0]});
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 0; i < pts.length - 1; i++) {
+                const p1 = pts[i], p2 = pts[i+1];
+                const midX = (p1.x + p2.x) / 2, midY = (p1.y + p2.y) / 2;
+                const offset = arcR * 0.8;
+                let ox = 0, oy = 0;
+                if (p1.dir === 'top') oy = -offset;
+                else if (p1.dir === 'right') ox = offset;
+                else if (p1.dir === 'bottom') oy = offset;
+                else if (p1.dir === 'left') ox = -offset;
+                ctx.quadraticCurveTo(midX + ox, midY + oy, p2.x, p2.y);
+            }
+            ctx.stroke();
+        }
+
+        // 圓雲繪圖
+        function drawCloudCircle(ctx, x1, y1, x2, y2, strokeSize) {
+            const centerX = (x1 + x2) / 2, centerY = (y1 + y2) / 2;
+            const radiusX = Math.abs(x2 - x1) / 2, radiusY = Math.abs(y2 - y1) / 2;
+            if (radiusX < 10 || radiusY < 10) return;
+            const arcR = 8 + strokeSize * 1.5;
+            const perimeter = 2 * Math.PI * Math.sqrt((radiusX*radiusX + radiusY*radiusY)/2);
+            const steps = Math.max(8, Math.floor(perimeter / (arcR * 1.2)));
+            ctx.beginPath();
+            for (let i = 0; i <= steps; i++) {
+                const angle1 = (i / steps) * Math.PI * 2, angle2 = ((i + 1) / steps) * Math.PI * 2, midAngle = (angle1 + angle2) / 2;
+                const p1x = centerX + radiusX * Math.cos(angle1), p1y = centerY + radiusY * Math.sin(angle1);
+                const p2x = centerX + radiusX * Math.cos(angle2), p2y = centerY + radiusY * Math.sin(angle2);
+                const offset = arcR * 0.8;
+                const ox = centerX + (radiusX + offset) * Math.cos(midAngle), oy = centerY + (radiusY + offset) * Math.sin(midAngle);
+                if (i === 0) ctx.moveTo(p1x, p1y);
+                ctx.quadraticCurveTo(ox, oy, p2x, p2y);
+            }
+            ctx.stroke();
+        }
+
+        function drawObject(ctx, obj, isSelected) {
+            ctx.save();
+            ctx.strokeStyle = obj.color;
+            ctx.fillStyle = obj.color;
+            ctx.lineWidth = obj.width;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            if (isSelected) {
+                ctx.shadowBlur = 4; ctx.shadowColor = 'rgba(99, 102, 241, 0.4)';
+            }
+
+            switch(obj.type) {
+                case 'pen':
+                    if (!obj.points || obj.points.length < 2) break;
+                    ctx.beginPath(); ctx.moveTo(obj.points[0].x, obj.points[0].y);
+                    obj.points.slice(1).forEach(p => ctx.lineTo(p.x, p.y)); ctx.stroke();
+                    const xs = obj.points.map(p => p.x), ys = obj.points.map(p => p.y);
+                    obj.x1 = Math.min(...xs); obj.y1 = Math.min(...ys); obj.x2 = Math.max(...xs); obj.y2 = Math.max(...ys);
+                    break;
+                case 'arrow':
+                    const angle = Math.atan2(obj.y2 - obj.y1, obj.x2 - obj.x1);
+                    const headLen = 8 + obj.width * 2;
+                    ctx.beginPath(); ctx.moveTo(obj.x1, obj.y1); ctx.lineTo(obj.x2, obj.y2); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(obj.x2, obj.y2);
+                    ctx.lineTo(obj.x2 - headLen * Math.cos(angle - 0.4), obj.y2 - headLen * Math.sin(angle - 0.4));
+                    ctx.lineTo(obj.x2 - headLen * Math.cos(angle + 0.4), obj.y2 - headLen * Math.sin(angle + 0.4));
+                    ctx.closePath(); ctx.fill();
+                    break;
+                case 'rect': ctx.strokeRect(obj.x1, obj.y1, obj.x2 - obj.x1, obj.y2 - obj.y1); break;
+                case 'circle':
+                    const rx = (obj.x2 - obj.x1) / 2, ry = (obj.y2 - obj.y1) / 2;
+                    ctx.beginPath(); ctx.ellipse(obj.x1 + rx, obj.y1 + ry, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2); ctx.stroke();
+                    break;
+                case 'cloud': drawCloud(ctx, obj.x1, obj.y1, obj.x2, obj.y2, obj.width); break;
+                case 'cloud-circle': drawCloudCircle(ctx, obj.x1, obj.y1, obj.x2, obj.y2, obj.width); break;
+                case 'mosaic':
+                    const mx = Math.min(obj.x1, obj.x2), my = Math.min(obj.y1, obj.y2), mw = Math.abs(obj.x2 - obj.x1), mh = Math.abs(obj.y2 - obj.y1);
+                    ctx.save(); ctx.beginPath(); ctx.rect(mx, my, mw, mh); ctx.clip();
+                    const msize = 6 + obj.width; 
+                    for (let x = mx; x < mx + mw; x += msize) {
+                        for (let y = my; y < my + mh; y += msize) {
+                            ctx.fillStyle = (Math.floor(x/msize) + Math.floor(y/msize)) % 2 === 0 ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.2)';
+                            ctx.fillRect(x, y, msize, msize);
+                        }
+                    }
+                    ctx.restore();
+                    ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.setLineDash([2, 2]); ctx.lineWidth = 1;
+                    ctx.strokeRect(mx, my, mw, mh); break;
+                case 'dimension':
+                    ctx.beginPath(); ctx.moveTo(obj.x1, obj.y1); ctx.lineTo(obj.x2, obj.y2); ctx.stroke();
+                    const a = Math.atan2(obj.y2 - obj.y1, obj.x2 - obj.x1), p = a + Math.PI/2, l = 5 + obj.width/2;
+                    [[obj.x1, obj.y1], [obj.x2, obj.y2]].forEach(pt => {
+                        ctx.beginPath(); ctx.moveTo(pt[0] + l*Math.cos(p), pt[1] + l*Math.sin(p));
+                        ctx.lineTo(pt[0] - l*Math.cos(p), pt[1] - l*Math.sin(p)); ctx.stroke();
+                    });
+                    const dist = Math.round(Math.sqrt(Math.pow(obj.x2-obj.x1, 2)+Math.pow(obj.y2-obj.y1, 2)));
+                    drawLabel(ctx, (obj.x1+obj.x2)/2, (obj.y1+obj.y2)/2, obj.label || dist + 'px', obj.color, 10 + obj.width/2.5);
+                    break;
+                case 'pin':
+                    const pinR = 7 + obj.width * 1.2;
+                    ctx.beginPath(); ctx.arc(obj.x1, obj.y1, pinR, 0, Math.PI*2); ctx.fill();
+                    ctx.fillStyle = '#fff'; ctx.font = `bold ${pinR*1.1}px Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText(obj.id, obj.x1, obj.y1 + 1); break;
+                case 'text':
+                    const fontSize = 12 + (obj.width * 2.5); 
+                    ctx.font = `bold ${fontSize}px Arial`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+                    ctx.fillText(obj.text, obj.x1, obj.y1);
+                    const tm = ctx.measureText(obj.text); obj._textW = tm.width; obj._textH = fontSize; break;
+            }
+
+            if (isSelected) {
+                ctx.strokeStyle = '#6366f1'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]); ctx.shadowBlur = 0;
+                if (obj.x2 !== undefined) {
+                    const minX = Math.min(obj.x1, obj.x2) - 5, minY = Math.min(obj.y1, obj.y2) - 5;
+                    const maxX = Math.max(obj.x1, obj.x2) + 5, maxY = Math.max(obj.y1, obj.y2) + 5;
+                    ctx.strokeRect(minX, minY, maxX - minX, maxY - minY);
+                } else {
+                    const pad = 4;
+                    ctx.strokeRect(obj.x1 - pad, obj.y1 - pad, (obj._textW||16) + pad*2, (obj._textH||16) + pad*2);
+                }
+            }
+            ctx.restore();
+        }
+
+        function drawLabel(ctx, x, y, text, color, fSize = 10) {
+            ctx.font = `bold ${fSize}px Arial`;
+            const tw = ctx.measureText(text).width;
+            ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x - tw/2 - 4, y - fSize*0.7, tw + 8, fSize * 1.4, 3); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + 0.5);
+        }
+
+        function isPointInObj(px, py, obj) {
+            const margin = 12;
+            if (obj.type === 'pin') return Math.sqrt(Math.pow(px-obj.x1, 2) + Math.pow(py-obj.y1, 2)) < (7 + obj.width * 1.2 + 5);
+            if (obj.type === 'text') return px >= obj.x1-5 && px <= obj.x1+(obj._textW||0)+5 && py >= obj.y1-5 && py <= obj.y1+(obj._textH||0)+5;
+            if (['rect', 'mosaic', 'circle', 'cloud', 'cloud-circle'].includes(obj.type)) {
+                const x = Math.min(obj.x1, obj.x2), y = Math.min(obj.y1, obj.y2), w = Math.abs(obj.x2-obj.x1), h = Math.abs(obj.y2-obj.y1);
+                return px >= x - margin && px <= x+w + margin && py >= y - margin && py <= y+h + margin;
+            }
+            if (obj.type === 'pen') return obj.points && obj.points.some(p => Math.sqrt(Math.pow(px-p.x, 2) + Math.pow(py-p.y, 2)) < margin);
+            if (obj.x2 !== undefined) {
+                const l2 = Math.pow(obj.x1 - obj.x2, 2) + Math.pow(obj.y1 - obj.y2, 2);
+                if (l2 === 0) return false;
+                let t = ((px - obj.x1) * (obj.x2 - obj.x1) + (py - obj.y1) * (obj.y2 - obj.y1)) / l2;
+                t = Math.max(0, Math.min(1, t));
+                return Math.sqrt(Math.pow(px - (obj.x1 + t * (obj.x2 - obj.x1)), 2) + Math.pow(py - (obj.y1 + t * (obj.y2 - obj.y1)), 2)) < margin;
+            }
+            return false;
+        }
+
+        function startEdit(obj, pos) {
+            textOverlay.style.display = 'block';
+            textOverlay.style.left = pos.x + 'px'; textOverlay.style.top = pos.y + 'px';
+            textOverlay.value = (obj.type === 'text') ? obj.text : (obj.label || '');
+            setTimeout(() => { textOverlay.focus(); textOverlay.select(); }, 50);
+            textOverlay.onblur = () => {
+                if (obj.type === 'text') obj.text = textOverlay.value || '請輸入文字';
+                else obj.label = textOverlay.value;
+                textOverlay.style.display = 'none'; render();
+            };
+            textOverlay.onkeydown = (e) => { if(e.key === 'Enter') textOverlay.blur(); };
+        }
+
+        function updateUI() {
+            const hasSel = !!selectedObj;
+            deleteBtn.disabled = !hasSel;
+            deleteBtn.className = `tool-btn text-rose-500 border-rose-100 ${hasSel ? 'hover:bg-rose-50 shadow-sm' : 'opacity-50 cursor-not-allowed'}`;
+        }
+
+        deleteBtn.onclick = () => { objects = objects.filter(o => o !== selectedObj); selectedObj = null; updateUI(); render(); };
+        
+        clearAllBtn.onclick = () => { if (objects.length > 0) confirmModal.style.display = 'flex'; };
+
+        document.getElementById('cancelClear').onclick = () => { confirmModal.style.display = 'none'; };
+        
+        document.getElementById('confirmClear').onclick = () => {
+            objects = []; selectedObj = null; pinCounter = 0;
+            confirmModal.style.display = 'none'; updateUI(); render();
+        };
+
+        document.getElementById('bringForward').onclick = () => { if(selectedObj) { objects = objects.filter(o => o !== selectedObj); objects.push(selectedObj); render(); }};
+        document.getElementById('sendBackward').onclick = () => { if(selectedObj) { objects = objects.filter(o => o !== selectedObj); objects.unshift(selectedObj); render(); }};
+
+        document.getElementById('exportBtn').onclick = () => {
+            if (!originalImage) return;
+            const temp = document.createElement('canvas'); temp.width = imageCanvas.width; temp.height = imageCanvas.height;
+            const tCtx = temp.getContext('2d'); tCtx.drawImage(imageCanvas, 0, 0); tCtx.drawImage(drawingCanvas, 0, 0);
+            const a = document.createElement('a'); a.download = `標註圖檔_${Date.now()}.png`; a.href = temp.toDataURL('image/png'); a.click();
+        };
+
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('drop', (e) => { e.preventDefault(); if(e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); });
+    </script>
+</body>
+</html>
